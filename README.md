@@ -46,7 +46,7 @@ delete the 5 oldest snapshots
 
 ```bash
 $ for i in $(seq 0 9); do echo $[ $(date +%s) - $i * 3600 ]	Item $i; done \
-        | python3 -m abandon 5@h
+        | python3 -m abandon 5@1h
 Item 5
 Item 6
 Item 7
@@ -71,12 +71,14 @@ Item 4
 ```
 
 We can try more complex scenarios.  e.g. 200 hourly items, but only keep 10
-hourly and 10 daily snapshots:
+hourly and 10 daily snapshots.  This time the items count back from midnight
+UTC on 2027-01-01, since which items are the newest of their day depends on the
+time of day:
 
 ```bash
 $ comm -23 \
          <(seq 0 199 | sed 's/^/Item '/ | sort) \
-         <(for i in $(seq 0 199); do echo "$[ $(date +%s) - $i * 3600 ] Item $i"; done \
+         <(for i in $(seq 0 199); do echo "$[ 1798761600 - $i * 3600 ] Item $i"; done \
            | python3 -m abandon 10@1h 10@1d | sort) \
          | sort -k2n
 Item 0
@@ -89,23 +91,25 @@ Item 6
 Item 7
 Item 8
 Item 9
-Item 10
-Item 34
-Item 58
-Item 82
-Item 106
-Item 130
-Item 154
-Item 178
+Item 25
+Item 49
+Item 73
+Item 97
+Item 121
+Item 145
+Item 169
+Item 193
 ```
 
-We can see that it kept the 10 most recent items, and then up to 10 more each
-separated by 24 hours, as expected.
+It kept the 10 most recent items, and then the newest item of each earlier day.
+The newest items of the first two days (Item 0 on Jan 1st and Item 1 on Dec
+31st) are already kept as hourly items, so they don't use up any of the 10 daily
+buckets; the input only reaches back 8 more days, so 2 daily buckets are unused.
 
 ### Bucket specs
 
-Bucket specs are expected to be of the form `<num_buckets>@<duration><unit>`,
-e.g. `5@1h` or `10@3m`.  Expected units are:
+Bucket specs are expected to be of the form `<count>@<length><unit>`, e.g.
+`5@1h` or `10@3m`.  Expected units are:
 
 | unit | meaning |
 | ---- | ------- |
@@ -114,11 +118,33 @@ e.g. `5@1h` or `10@3m`.  Expected units are:
 | m    | month   |
 | y    | year    |
 
+Each spec keeps the newest item from each of the `<count>` most recent periods
+that contain an item, where a period is `<length>` units of the calendar in UTC.
+Periods that contain no items don't count.  Periods of several units are
+counted from the Unix epoch, so they start on calendar boundaries whenever
+`<length>` divides the next unit up: `6h` periods start at midnight, `3m`
+periods are calendar quarters and `10y` periods are decades.
+
+Specs must be given from the shortest period to the longest.  A period whose
+newest item is already kept by an earlier spec doesn't count towards a later
+spec's `<count>`, so with `30@1d 20@1m` the 20 monthly items come from months
+before the ones that the daily items cover.
+
+Since periods are fixed to the calendar, the item kept for a period that has
+ended never changes.  Running `abandon` after every new snapshot, and deleting
+what it abandons each time, leaves the same snapshots as running it once over
+every snapshot ever taken.
+
 ### Input format
 
-Items are expected to be supplied as seconds since the Unix epoch in UTC,
-followed by whitespace followed by an item name.  Item names cannot be
-duplicated.
+Items are expected to be supplied newest first, as seconds since the Unix epoch
+followed by whitespace followed by an item name.
+
+`abandon` decides on each item as soon as it reads it, so it never holds the
+whole list in memory.  It stops with an error at the first item that isn't
+strictly older than the one before it, including one with a duplicate
+timestamp.  Anything it has printed by then is safe to delete: a run over the
+complete, correctly ordered list would abandon it too.
 
 # License
 
